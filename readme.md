@@ -2,6 +2,8 @@
 
 Streamify è un client IPTV leggero e moderno basato su web, progettato per funzionare senza problemi su browser desktop, dispositivi Android e all'interno di ambienti Termux. Utilizza un sistema di proxy intelligente per bypassare i blocchi CORS e permettere il caricamento di contenuti da server non-HTTPS.
 
+### Vuoi provarlo? [Vai al sito](http://www.ak1r4yuk1.infinityfree.me)
+
 ## ✨ Caratteristiche
 
 📱 Pieno supporto Mobile: Interfaccia ottimizzata per smartphone con gestione delle safe areas (notch).

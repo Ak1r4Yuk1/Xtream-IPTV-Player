@@ -24,7 +24,7 @@ A causa delle restrizioni di sicurezza dei browser moderni (Mixed Content), il f
 
 ### Android (Metodo App)
 
-- Scarica un'app come Simple HTTP Server dal Play Store.
+- Scarica un'app come Simple HTTP Server dal Play Store [Scarica la app](https://play.google.com/store/apps/details?id=com.phlox.simpleserver).
 
 - Seleziona la cartella contenente il file index.html.
 

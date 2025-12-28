@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Streamify IPTV Pro - Client Side</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" rel="stylesheet">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;900&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #020617; color: #e2e8f0; -webkit-tap-highlight-color: transparent; }
+        .custom-scrollbar::-webkit-scrollbar { width: 3px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 10px; }
+        
+        @media (max-width: 1024px) {
+            .sidebar-mobile {
+                position: fixed;
+                top: 0; left: -100%;
+                width: 85%; height: 100%;
+                z-index: 100;
+                transition: left 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            }
+            .sidebar-mobile.open { left: 0; }
+            .sidebar-overlay {
+                display: none;
+                position: fixed;
+                inset: 0; background: rgba(0, 0, 0, 0.8);
+                backdrop-filter: blur(8px); z-index: 90;
+            }
+            .sidebar-overlay.open { display: block; }
+        }
+
+        .channel-card { transition: all 0.2s ease; border: 1px solid rgba(255, 255, 255, 0.05); }
+        .channel-card:active { transform: scale(0.95); background-color: rgba(59, 130, 246, 0.1); }
+        .active-tab { background-color: #2563eb !important; color: white !important; }
+        .detail-overlay { background: rgba(2, 6, 23, 0.99); backdrop-filter: blur(20px); }
+        .video-gradient { background: linear-gradient(to top, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0) 100%); }
+        
+        #loading-indicator {
+            background: linear-gradient(90deg, #2563eb, #7c3aed);
+            height: 2px;
+            position: fixed;
+            top: 0; left: 0;
+            z-index: 200;
+            transition: width 0.3s ease;
+        }
+
+        .profile-item:hover .delete-btn { opacity: 1; }
+    </style>
+</head>
+<body class="overflow-hidden">
+
+    <div id="loading-indicator" style="width: 0%"></div>
+    <div id="sidebar-overlay" class="sidebar-overlay" onclick="toggleSidebar(false)"></div>
+
+    <!-- Avviso HTTPS -->
+    <div id="https-modal" class="hidden fixed inset-0 z-[1000] bg-slate-950/90 backdrop-blur-xl flex items-center justify-center p-6 text-center">
+        <div class="max-w-md bg-slate-900 border border-red-500/30 rounded-[2.5rem] p-10 shadow-2xl">
+            <div class="w-20 h-20 bg-red-600/20 rounded-3xl flex items-center justify-center mx-auto mb-6">
+                <i class="fas fa-shield-alt text-red-500 text-3xl"></i>
+            </div>
+            <h2 class="text-2xl font-black text-white uppercase tracking-tighter mb-4">Protocollo non compatibile</h2>
+            <p class="text-slate-400 text-xs uppercase font-bold tracking-widest mb-8 leading-relaxed">
+                Navighi in <span class="text-red-400">HTTPS</span>. Lo streaming richiede <span class="text-blue-400">HTTP</span> per funzionare correttamente.
+            </p>
+            <a href="http://webtv.akirayuki.online" class="block w-full bg-blue-600 hover:bg-blue-500 text-white font-black py-5 rounded-2xl shadow-xl uppercase tracking-widest text-xs transition-all">
+                Passa a HTTP
+            </a>
+            <button onclick="document.getElementById('https-modal').classList.add('hidden')" class="mt-4 text-[9px] font-black text-slate-500 uppercase tracking-widest underline">Ignora (solo titoli)</button>
+        </div>
+    </div>
+
+    <!-- Schermata di Login -->
+    <div id="login-view" class="min-h-screen flex items-center justify-center p-4 bg-slate-950 overflow-y-auto">
+        <div class="w-full max-w-md bg-slate-900 border border-slate-800 rounded-[2.5rem] shadow-2xl p-8 lg:p-10 my-10">
+            <div class="flex flex-col items-center mb-8 text-center">
+                <div class="w-16 h-16 bg-blue-600 rounded-2xl flex items-center justify-center mb-4 shadow-2xl shadow-blue-500/30">
+                    <i class="fas fa-play text-white text-2xl"></i>
+                </div>
+                <h1 class="text-2xl font-black text-white uppercase tracking-tighter leading-none">Streamify</h1>
+                <p class="text-slate-500 text-[9px] mt-2 font-bold tracking-[0.2em] uppercase">Gestione Profili Locale</p>
+            </div>
+
+            <form id="login-form" class="space-y-4">
+                <input id="login-url" type="url" required placeholder="URL Server (es. http://server:80)" class="w-full bg-slate-800 border border-slate-700 rounded-2xl px-6 py-4 text-white text-sm outline-none focus:ring-2 focus:ring-blue-600">
+                <div class="grid grid-cols-2 gap-3">
+                    <input id="login-user" required placeholder="Username" class="w-full bg-slate-800 border border-slate-700 rounded-2xl px-6 py-4 text-white text-sm outline-none focus:ring-2 focus:ring-blue-600">
+                    <input id="login-pass" type="password" required placeholder="Password" class="w-full bg-slate-800 border border-slate-700 rounded-2xl px-6 py-4 text-white text-sm outline-none focus:ring-2 focus:ring-blue-600">
+                </div>
+
+                <div class="flex items-center gap-3 px-2">
+                    <input type="checkbox" id="save-account" class="w-4 h-4 rounded bg-slate-800 border-slate-700 text-blue-600 focus:ring-blue-600">
+                    <label for="save-account" class="text-[10px] font-black uppercase tracking-widest text-slate-400 cursor-pointer">Salva questo profilo locale</label>
+                </div>
+                
+                <div id="proxy-badge" class="hidden p-3 bg-indigo-600/20 border border-indigo-500/30 rounded-xl flex items-center gap-3">
+                    <div class="w-2 h-2 rounded-full bg-indigo-500 animate-pulse"></div>
+                    <span id="proxy-status-text" class="text-[9px] font-black uppercase text-indigo-400 tracking-widest text-xs">Sincronizzazione Proxy...</span>
+                </div>
+
+                <div id="error-msg" class="hidden p-4 bg-red-500/10 border border-red-500/20 rounded-2xl text-red-500 text-xs text-center font-bold">
+                    <span id="error-text"></span>
+                </div>
+                
+                <button type="submit" id="submit-btn" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-black py-5 rounded-2xl shadow-xl uppercase tracking-widest text-xs transition-all">
+                    Accedi ora
+                </button>
+            </form>
+
+            <div id="saved-accounts-section" class="mt-10 border-t border-slate-800 pt-8 hidden">
+                <h3 class="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-4 px-2">I tuoi Account Salvati</h3>
+                <div id="saved-accounts-list" class="space-y-2"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Dashboard Principal -->
+    <div id="dashboard-view" class="hidden h-screen flex flex-col lg:flex-row">
+        <aside id="sidebar" class="sidebar-mobile lg:w-80 bg-slate-900 border-r border-slate-800 flex flex-col shadow-2xl">
+            <div class="p-8">
+                <div class="flex items-center gap-4 mb-10">
+                    <div class="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center shadow-lg shadow-blue-600/20"><i class="fas fa-play text-white text-xs"></i></div>
+                    <h2 class="font-black text-2xl text-white tracking-tighter uppercase">Streamify</h2>
+                </div>
+                
+                <div class="flex bg-slate-800/50 rounded-2xl p-1 gap-1 mb-6">
+                    <button onclick="changeSection('live')" id="tab-live" class="flex-1 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest active-tab">Live</button>
+                    <button onclick="changeSection('vod')" id="tab-vod" class="flex-1 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest text-slate-500">Film</button>
+                    <button onclick="changeSection('series')" id="tab-series" class="flex-1 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest text-slate-500">Serie</button>
+                </div>
+
+                <div class="relative">
+                    <i class="fas fa-search absolute left-5 top-1/2 -translate-y-1/2 text-slate-500 text-sm"></i>
+                    <input id="search-input" type="text" placeholder="Cerca..." class="w-full bg-slate-800 border border-slate-700/30 rounded-2xl pl-12 pr-6 py-4 text-xs text-white outline-none focus:ring-1 focus:ring-blue-600 transition-all">
+                </div>
+            </div>
+            <div id="categories-container" class="flex-1 overflow-y-auto custom-scrollbar px-6 pb-6 space-y-1.5"></div>
+            <div class="p-6 border-t border-slate-800 text-center">
+                <button onclick="location.reload()" class="text-slate-500 hover:text-red-400 font-bold text-[10px] uppercase tracking-widest transition-colors">Disconnetti</button>
+            </div>
+        </aside>
+
+        <main class="flex-1 overflow-y-auto custom-scrollbar bg-[#020617] flex flex-col">
+            <header class="sticky top-0 h-20 bg-[#020617]/80 backdrop-blur-2xl px-6 lg:px-10 flex items-center justify-between z-20 border-b border-slate-800/30">
+                <div class="flex items-center gap-6">
+                    <button onclick="toggleSidebar(true)" class="lg:hidden w-12 h-12 flex items-center justify-center bg-slate-800 rounded-2xl text-white">
+                        <i class="fas fa-bars"></i>
+                    </button>
+                    <div>
+                        <h3 id="view-title" class="text-white font-black text-lg uppercase tracking-tight">Live TV</h3>
+                        <p id="count-display" class="text-[9px] text-slate-500 font-black uppercase tracking-[0.2em]">0 Elementi</p>
+                    </div>
+                </div>
+                <div id="loading-spinner" class="hidden"><i class="fas fa-circle-notch animate-spin text-blue-500 text-xl"></i></div>
+            </header>
+            <div id="content-grid" class="p-6 lg:p-10 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-8 gap-5 pb-32"></div>
+        </main>
+    </div>
+
+    <!-- Serie TV Overlay -->
+    <div id="series-detail-overlay" class="hidden fixed inset-0 z-[110] detail-overlay bg-slate-950 flex flex-col animate-in slide-in-from-bottom duration-500 overflow-hidden">
+        <div class="flex items-center justify-between p-4 lg:p-8 border-b border-slate-800 bg-slate-900/50 backdrop-blur-xl">
+            <button onclick="closeSeriesDetail()" class="flex items-center gap-3 text-white font-black uppercase tracking-widest text-[10px] bg-slate-800 px-4 py-3 rounded-xl">
+                <i class="fas fa-arrow-left"></i> Indietro
+            </button>
+            <span class="text-[10px] font-black uppercase text-slate-500">Serie TV</span>
+            <div class="w-10"></div>
+        </div>
+        <div class="flex-1 overflow-y-auto custom-scrollbar">
+            <div id="series-detail-content" class="p-6 lg:p-12">
+                <div class="flex flex-col lg:flex-row items-start gap-8 lg:gap-12 mb-10">
+                    <img id="series-detail-cover" class="w-full max-w-[200px] lg:max-w-[300px] aspect-[2/3] object-cover rounded-[2rem] shadow-2xl border border-slate-800 mx-auto lg:mx-0" src="" alt="">
+                    <div class="flex-1 text-center lg:text-left w-full">
+                        <h2 id="series-detail-title" class="text-2xl lg:text-5xl font-black text-white uppercase tracking-tighter leading-none mb-4"></h2>
+                        <div class="flex items-center justify-center lg:justify-start gap-4 mb-6">
+                            <span class="px-4 py-1.5 bg-blue-600 rounded-full text-[9px] font-black uppercase tracking-widest text-white">Premium</span>
+                            <span id="series-detail-rating" class="text-yellow-500 font-black text-sm"><i class="fas fa-star mr-1"></i>-</span>
+                        </div>
+                        <p id="series-detail-plot" class="text-slate-400 text-sm lg:text-base leading-relaxed italic max-w-3xl mb-8"></p>
+                    </div>
+                </div>
+                <div class="space-y-8">
+                    <div>
+                        <h3 class="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-4">Stagioni</h3>
+                        <div id="series-seasons-list" class="flex overflow-x-auto gap-3 pb-2 custom-scrollbar no-scrollbar"></div>
+                    </div>
+                    <div>
+                        <h3 class="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-4">Episodi</h3>
+                        <div id="series-episodes-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 pb-10"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- VOD Detail Overlay -->
+    <div id="vod-detail-overlay" class="hidden fixed inset-0 z-[110] detail-overlay bg-slate-950 flex flex-col animate-in fade-in duration-500 overflow-hidden">
+        <div class="flex items-center justify-between p-4 lg:p-8 border-b border-slate-800 bg-slate-900/50 backdrop-blur-xl">
+            <button onclick="closeVodDetail()" class="flex items-center gap-3 text-white font-black uppercase tracking-widest text-[10px] bg-slate-800 px-4 py-3 rounded-xl">
+                <i class="fas fa-arrow-left"></i> Indietro
+            </button>
+            <span class="text-[10px] font-black uppercase text-slate-500">Film</span>
+            <div class="w-10"></div>
+        </div>
+        <div class="flex-1 overflow-y-auto custom-scrollbar flex items-center justify-center p-6 text-center">
+            <div class="max-w-6xl w-full flex flex-col lg:flex-row items-center gap-10">
+                <img id="vod-detail-cover" class="w-full max-w-[280px] lg:max-w-[400px] aspect-[2/3] object-cover rounded-[3rem] shadow-2xl border border-slate-800" src="">
+                <div class="flex-1 lg:text-left">
+                    <h2 id="vod-detail-title" class="text-3xl lg:text-7xl font-black text-white uppercase tracking-tighter mb-6 leading-none"></h2>
+                    <div class="flex items-center justify-center lg:justify-start gap-4 mb-8 text-[10px] font-black uppercase">
+                        <span id="vod-detail-rating" class="text-yellow-500"><i class="fas fa-star mr-1"></i>-</span>
+                        <span id="vod-detail-year" class="text-slate-500"></span>
+                    </div>
+                    <p id="vod-detail-plot" class="text-slate-400 text-sm lg:text-xl mb-10 italic"></p>
+                    <button id="vod-play-btn" class="w-full lg:w-auto px-12 py-5 bg-white text-black font-black uppercase rounded-2xl hover:bg-blue-600 hover:text-white transition-all transform active:scale-95 flex items-center justify-center gap-4 text-xs">
+                        <i class="fas fa-play"></i> Play Video
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Player Video -->
+    <div id="player-overlay" class="hidden fixed inset-0 z-[150] bg-black flex flex-col animate-in fade-in duration-300">
+        <div class="absolute top-0 inset-x-0 p-4 lg:p-8 video-gradient flex items-center justify-between z-10 opacity-100 lg:opacity-0 hover:opacity-100 transition-opacity">
+            <div class="flex items-center gap-4">
+                <button onclick="closePlayer()" class="w-12 h-12 bg-white/10 rounded-xl text-white flex items-center justify-center transition-all">
+                    <i class="fas fa-arrow-left"></i>
+                </button>
+                <h2 id="current-channel-name" class="text-white text-sm lg:text-xl font-black uppercase truncate max-w-[12rem] lg:max-w-[20rem]"></h2>
+            </div>
+        </div>
+        <div class="flex-1 flex items-center justify-center bg-black relative">
+            <div id="player-loader" class="hidden absolute inset-0 z-10 flex items-center justify-center bg-black/50 backdrop-blur-sm">
+                <i class="fas fa-circle-notch animate-spin text-white text-4xl"></i>
+            </div>
+            <video id="main-video" class="w-full h-full object-contain" controls autoPlay playsinline crossorigin="anonymous"></video>
+        </div>
+    </div>
+
+    <script>
+        (function() {
+            let allData = { live: [], vod: [], series: [] };
+            let allCats = { live: [], vod: [], series: [] };
+            let authData = { url: '', user: '', pass: '' };
+            let currentSection = 'live'; 
+            let selectedCategory = null;
+            let hls = null;
+            let activeSeriesInfo = null;
+
+            // --- SISTEMA LOCAL STORAGE ---
+            const STORAGE_KEY = 'streamify_profiles_local';
+
+            function getProfiles() {
+                try {
+                    const saved = localStorage.getItem(STORAGE_KEY);
+                    return saved ? JSON.parse(saved) : [];
+                } catch (e) { return []; }
+            }
+
+            function saveToStorage(url, user, pass) {
+                const profiles = getProfiles();
+                const id = btoa(url + user).replace(/[/+=]/g, '');
+                const existing = profiles.findIndex(p => p.id === id);
+                
+                const newProfile = { id, url, user, pass, timestamp: Date.now() };
+                if (existing > -1) profiles[existing] = newProfile;
+                else profiles.push(newProfile);
+                
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(profiles));
+                renderSavedAccounts();
+            }
+
+            window.deleteProfile = function(e, id) {
+                e.stopPropagation();
+                const profiles = getProfiles().filter(p => p.id !== id);
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(profiles));
+                renderSavedAccounts();
+            };
+
+            function renderSavedAccounts() {
+                const profiles = getProfiles();
+                const section = document.getElementById('saved-accounts-section');
+                const list = document.getElementById('saved-accounts-list');
+                
+                if (profiles.length === 0) {
+                    section.classList.add('hidden');
+                    return;
+                }
+                
+                section.classList.remove('hidden');
+                list.innerHTML = profiles.sort((a,b) => b.timestamp - a.timestamp).map(acc => `
+                    <div onclick="fillLoginForm('${acc.url}', '${acc.user}', '${acc.pass}')" 
+                         class="profile-item group flex items-center justify-between p-3 bg-slate-800/50 hover:bg-slate-800 rounded-xl cursor-pointer border border-slate-700/50 transition-all">
+                        <div class="flex items-center gap-3">
+                            <div class="w-8 h-8 rounded-lg bg-blue-600/20 flex items-center justify-center">
+                                <i class="fas fa-user text-blue-500 text-[10px]"></i>
+                            </div>
+                            <div class="flex flex-col">
+                                <span class="text-[10px] font-black text-white uppercase">${acc.user}</span>
+                                <span class="text-[8px] text-slate-500 truncate max-w-[120px]">${new URL(acc.url).hostname}</span>
+                            </div>
+                        </div>
+                        <button onclick="deleteProfile(event, '${acc.id}')" 
+                                class="delete-btn opacity-0 lg:opacity-0 group-hover:opacity-100 p-2 text-slate-500 hover:text-red-500 transition-all">
+                            <i class="fas fa-trash-alt text-xs"></i>
+                        </button>
+                    </div>
+                `).join('');
+            }
+
+            window.fillLoginForm = function(url, user, pass) {
+                document.getElementById('login-url').value = url;
+                document.getElementById('login-user').value = user;
+                document.getElementById('login-pass').value = pass;
+            };
+
+            // Init App
+            window.addEventListener('DOMContentLoaded', () => {
+                if (window.location.protocol === 'https:') {
+                    document.getElementById('https-modal').classList.remove('hidden');
+                }
+                renderSavedAccounts();
+            });
+
+            // --- SISTEMA DI PROXY ---
+            async function robustFetch(targetUrl, timeout = 10000) {
+                const isHttps = window.location.protocol === 'https:';
+                targetUrl = targetUrl.trim();
+                if (!isHttps) {
+                    const res = await fetch(targetUrl);
+                    return await res.json();
+                }
+                document.getElementById('proxy-badge').classList.remove('hidden');
+                const strategyList = [
+                    {
+                        name: "CodeTabs",
+                        fetch: async (u) => {
+                            const controller = new AbortController();
+                            const id = setTimeout(() => controller.abort(), timeout);
+                            try {
+                                const res = await fetch(`https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`, { signal: controller.signal });
+                                clearTimeout(id);
+                                return await res.json();
+                            } catch (e) { clearTimeout(id); throw e; }
+                        }
+                    },
+                    {
+                        name: "AllOrigins",
+                        fetch: async (u) => {
+                            const res = await fetch(`https://api.allorigins.win/get?url=${encodeURIComponent(u)}&_=${Date.now()}`);
+                            const wrap = await res.json();
+                            return JSON.parse(wrap.contents);
+                        }
+                    }
+                ];
+                for (let strategy of strategyList) {
+                    try {
+                        document.getElementById('proxy-status-text').innerText = `Uso: ${strategy.name}...`;
+                        return await strategy.fetch(targetUrl);
+                    } catch (e) { console.warn(strategy.name + " fallito"); }
+                }
+                throw new Error("Proxy failed");
+            }
+
+            // --- LOGIN FLOW ---
+            document.getElementById('login-form').onsubmit = async function(e) {
+                e.preventDefault();
+                const urlInput = document.getElementById('login-url').value.trim();
+                const url = urlInput.endsWith('/') ? urlInput.slice(0, -1) : urlInput;
+                const user = document.getElementById('login-user').value.trim();
+                const pass = document.getElementById('login-pass').value.trim();
+                const saveCheck = document.getElementById('save-account').checked;
+                
+                const btn = document.getElementById('submit-btn');
+                const errorBox = document.getElementById('error-msg');
+                errorBox.classList.add('hidden');
+                
+                authData = { url, user, pass };
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fas fa-circle-notch animate-spin mr-3"></i>Connessione...';
+                document.getElementById('loading-indicator').style.width = '10%';
+
+                try {
+                    const actions = ['get_live_categories', 'get_vod_categories', 'get_series_categories'];
+                    const sections = ['live', 'vod', 'series'];
+                    for(let i=0; i<sections.length; i++) {
+                        const target = `${url}/player_api.php?username=${user}&password=${pass}&action=${actions[i]}`;
+                        allCats[sections[i]] = await robustFetch(target);
+                        document.getElementById('loading-indicator').style.width = (20 + (i * 20)) + '%';
+                    }
+                    await loadSectionData('live');
+                    if (saveCheck) saveToStorage(url, user, pass);
+
+                    document.getElementById('login-view').classList.add('hidden');
+                    document.getElementById('dashboard-view').classList.remove('hidden');
+                    renderCategories();
+                    renderGrid();
+                } catch (err) {
+                    errorBox.classList.remove('hidden');
+                    document.getElementById('error-text').innerText = 'ERRORE: Impossibile accedere al server.';
+                } finally {
+                    btn.disabled = false;
+                    btn.innerHTML = 'Accedi ora';
+                    document.getElementById('loading-indicator').style.width = '0%';
+                }
+            };
+
+            // --- DASHBOARD FUNCTIONS ---
+            async function loadSectionData(section) {
+                const actionMap = { live: 'get_live_streams', vod: 'get_vod_streams', series: 'get_series' };
+                const spinner = document.getElementById('loading-spinner');
+                if (spinner) spinner.classList.remove('hidden');
+                try {
+                    const target = `${authData.url}/player_api.php?username=${authData.user}&password=${authData.pass}&action=${actionMap[section]}`;
+                    const data = await robustFetch(target, 15000);
+                    allData[section] = Array.isArray(data) ? data : Object.values(data);
+                } catch (e) { console.error(e); } finally { if (spinner) spinner.classList.add('hidden'); }
+            }
+
+            window.changeSection = async function(section) {
+                currentSection = section; selectedCategory = null;
+                document.querySelectorAll('#sidebar button').forEach(el => el.classList.remove('active-tab'));
+                document.getElementById('tab-' + section).classList.add('active-tab');
+                if (!allData[section] || allData[section].length === 0) await loadSectionData(section);
+                renderCategories(); renderGrid(); toggleSidebar(false);
+            };
+
+            function renderCategories() {
+                const container = document.getElementById('categories-container');
+                const cats = allCats[currentSection] || [];
+                let html = `<button onclick="filterByCategory(null)" class="w-full text-left px-5 py-4 rounded-2xl mb-1.5 text-[10px] font-black uppercase tracking-widest transition-all ${!selectedCategory ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-white/5'}">Tutti i Canali</button>`;
+                if (Array.isArray(cats)) {
+                    html += cats.map(cat => `
+                        <button onclick="filterByCategory('${String(cat.category_id).replace(/'/g, "\\'")}')" 
+                                class="w-full text-left px-5 py-3 rounded-2xl text-[10px] font-bold uppercase truncate transition-all ${String(selectedCategory) === String(cat.category_id) ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-white/5'}">
+                            ${cat.category_name}
+                        </button>
+                    `).join('');
+                }
+                container.innerHTML = html;
+            }
+
+            window.filterByCategory = function(id) {
+                selectedCategory = id; renderCategories(); renderGrid();
+                if(window.innerWidth < 1024) toggleSidebar(false);
+            };
+
+            document.getElementById('search-input').oninput = function() { renderGrid(); };
+
+            function renderGrid() {
+                const query = document.getElementById('search-input').value.toLowerCase();
+                const container = document.getElementById('content-grid');
+                const data = allData[currentSection] || [];
+                const filtered = data.filter(item => {
+                    const mCat = !selectedCategory || String(item.category_id) === String(selectedCategory);
+                    const name = (item.name || item.title || '').toLowerCase();
+                    return mCat && name.indexOf(query) !== -1;
+                });
+                document.getElementById('count-display').innerText = filtered.length + ' Elementi';
+                container.innerHTML = filtered.slice(0, 100).map(item => `
+                    <div onclick="playItem('${(item.stream_id || item.series_id)}')" class="channel-card bg-slate-900 border border-slate-800 rounded-[1.5rem] p-3 cursor-pointer text-center group active:scale-95 transition-all">
+                        <div class="${currentSection === 'live' ? 'aspect-video' : 'aspect-[2/3]'} bg-black/40 rounded-xl mb-3 flex items-center justify-center overflow-hidden relative">
+                            <img src="${item.stream_icon || item.cover || ''}" class="w-full h-full object-cover" loading="lazy" onerror="this.src='https://via.placeholder.com/300x200/020617/1e293b?text=IPTV'">
+                        </div>
+                        <div class="text-[9px] font-black truncate uppercase text-slate-300 px-1">${item.name || item.title}</div>
+                    </div>
+                `).join('');
+            }
+
+            window.playItem = function(id) {
+                const data = allData[currentSection] || [];
+                const item = data.find(i => String(i.stream_id || i.series_id) === String(id));
+                if (!item) return;
+                if (currentSection === 'series') loadSeriesDetails(id);
+                else if (currentSection === 'vod') loadVodDetails(id);
+                else window.startPlayback(item.name, `${authData.url}/live/${authData.user}/${authData.pass}/${id}.m3u8`, 'm3u8');
+            };
+
+            async function loadSeriesDetails(seriesId) {
+                const spinner = document.getElementById('loading-spinner');
+                spinner.classList.remove('hidden');
+                try {
+                    const target = `${authData.url}/player_api.php?username=${authData.user}&password=${authData.pass}&action=get_series_info&series_id=${seriesId}`;
+                    activeSeriesInfo = await robustFetch(target);
+                    const info = activeSeriesInfo.info || {};
+                    document.getElementById('series-detail-cover').src = info.cover || '';
+                    document.getElementById('series-detail-title').innerText = info.name;
+                    document.getElementById('series-detail-plot').innerText = info.plot;
+                    document.getElementById('series-detail-rating').innerHTML = `<i class="fas fa-star mr-1"></i>${info.rating}`;
+                    const seasons = activeSeriesInfo.episodes || {};
+                    const nums = Object.keys(seasons).sort((a,b)=>parseInt(a)-parseInt(b));
+                    document.getElementById('series-seasons-list').innerHTML = nums.map(num => `
+                        <button onclick="showEpisodes('${num}')" class="season-btn whitespace-nowrap flex-shrink-0 px-6 py-3 rounded-xl text-[10px] font-black uppercase text-slate-400 bg-white/5 hover:bg-white/10 transition-all">Stagione ${num}</button>
+                    `).join('');
+                    document.getElementById('series-detail-overlay').classList.remove('hidden');
+                    if (nums.length > 0) showEpisodes(nums[0]);
+                } catch (e) { console.error(e); } finally { spinner.classList.add('hidden'); }
+            }
+
+            window.showEpisodes = function(num) {
+                const eps = activeSeriesInfo.episodes[num] || [];
+                document.querySelectorAll('.season-btn').forEach(b => b.classList.toggle('bg-blue-600', b.innerText.includes(`Stagione ${num}`)));
+                document.getElementById('series-episodes-list').innerHTML = eps.map(ep => `
+                    <div onclick="window.startPlayback('${ep.title.replace(/'/g,"\\'")}', '${authData.url}/series/${authData.user}/${authData.pass}/${ep.id}.${ep.container_extension || 'mp4'}', 'mp4')" class="bg-white/5 rounded-xl p-4 flex items-center justify-between cursor-pointer hover:bg-blue-600 group transition-all">
+                        <div class="text-[10px] font-black uppercase truncate text-white">${ep.episode_num}. ${ep.title}</div>
+                        <i class="fas fa-play-circle text-xl text-slate-600 group-hover:text-white"></i>
+                    </div>
+                `).join('');
+            }
+
+            async function loadVodDetails(vodId) {
+                const spinner = document.getElementById('loading-spinner');
+                spinner.classList.remove('hidden');
+                try {
+                    const target = `${authData.url}/player_api.php?username=${authData.user}&password=${authData.pass}&action=get_vod_info&vod_id=${vodId}`;
+                    const data = await robustFetch(target);
+                    const info = data.info || {};
+                    const stream = data.movie_data || {};
+                    document.getElementById('vod-detail-cover').src = info.cover || '';
+                    document.getElementById('vod-detail-title').innerText = info.name;
+                    document.getElementById('vod-detail-plot').innerText = info.plot;
+                    document.getElementById('vod-detail-rating').innerHTML = `<i class="fas fa-star mr-1"></i>${info.rating}`;
+                    document.getElementById('vod-detail-year').innerText = info.year;
+                    document.getElementById('vod-play-btn').onclick = () => window.startPlayback(info.name, `${authData.url}/movie/${authData.user}/${authData.pass}/${stream.stream_id}.${info.container_extension || 'mp4'}`, 'mp4');
+                    document.getElementById('vod-detail-overlay').classList.remove('hidden');
+                } catch (e) { console.error(e); } finally { spinner.classList.add('hidden'); }
+            }
+
+            window.startPlayback = function(name, url, ext) {
+                document.getElementById('current-channel-name').innerText = name;
+                document.getElementById('player-overlay').classList.remove('hidden');
+                const video = document.getElementById('main-video');
+                document.getElementById('player-loader').classList.remove('hidden');
+                if (hls) { hls.destroy(); hls = null; }
+                if (ext === 'm3u8') {
+                    if (Hls.isSupported()) {
+                        hls = new Hls({ enableWorker: true });
+                        hls.loadSource(url); hls.attachMedia(video);
+                        hls.on(Hls.Events.MANIFEST_PARSED, () => { video.play(); document.getElementById('player-loader').classList.add('hidden'); });
+                    } else { video.src = url; video.play(); }
+                } else { video.src = url; video.play().then(() => document.getElementById('player-loader').classList.add('hidden')); }
+            }
+
+            window.closeSeriesDetail = () => document.getElementById('series-detail-overlay').classList.add('hidden');
+            window.closeVodDetail = () => document.getElementById('vod-detail-overlay').classList.add('hidden');
+            window.closePlayer = () => { 
+                const v = document.getElementById('main-video'); v.pause(); v.removeAttribute('src'); v.load();
+                if (hls) hls.destroy(); document.getElementById('player-overlay').classList.add('hidden');
+            };
+            window.toggleSidebar = (open) => {
+                document.getElementById('sidebar').classList.toggle('open', open);
+                document.getElementById('sidebar-overlay').classList.toggle('open', open);
+            };
+        })();
+    </script>
+</body>
+</html>
